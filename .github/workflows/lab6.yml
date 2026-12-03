@@ -49,17 +49,38 @@ jobs:
           fi
 
           python3 test_probe.py 2>&1 | tee test-report.txt
-      - name: Deploy same image to temporary staging
+            - name: Deploy same image to temporary staging
         shell: bash
         run: |
+          set -o pipefail
+
           docker logs lab6-test > test-container.log 2>&1
           docker rm -f lab6-test
+
           docker run -d --name lab6-stage -p 127.0.0.1:8080:8080 lab6:candidate
+
           docker inspect lab6-stage --format '{{.Image}}' > deployed-image-id.txt
           diff image-id.txt deployed-image-id.txt
+
+          echo "Waiting for staging application..."
+          ready=false
+          for attempt in {1..30}; do
+            if python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=1)" >/dev/null 2>&1; then
+              ready=true
+              echo "Staging application is ready."
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "$ready" != true ]; then
+            echo "Staging application did not become ready."
+            docker logs lab6-stage
+            exit 1
+          fi
+
           python3 test_probe.py > smoke-report.txt 2>&1
-          echo 'Temporary staging passed. Runner cleanup removes this service.' >> smoke-report.txt
-      - name: Capture evidence
+          echo 'Temporary staging passed. Runner cleanup removes this service.' >> smoke-report.txt      - name: Capture evidence
         if: always()
         shell: bash
         run: |
